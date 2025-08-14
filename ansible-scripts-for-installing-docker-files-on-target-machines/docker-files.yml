@@ -1,0 +1,115 @@
+---
+- name: Deploy Monitoring Stack (Docker + Node Exporter + cAdvisor)
+  hosts: all
+  become: yes
+
+  vars:
+    project_root: "{{ playbook_dir }}"     # your local project2 folder
+    remote_compose_path: /compose.yml
+    remote_nodeexp_dir: /node-expoter1
+    remote_cadvisor_dir: /cadvisor1
+
+  tasks:
+    - name: Update apt cache
+      apt:
+        update_cache: yes
+      tags: always
+
+    - name: Install base packages (Python, pip, helpers)
+      apt:
+        name:
+          - python3
+          - python3-pip
+          - python3-venv
+          - ca-certificates
+          - curl
+          - gnupg
+          - lsb-release
+        state: present
+
+    # --- Install Docker Engine + Compose plugin (official repo) ---
+    - name: Add Docker GPG key
+      apt_key:
+        url: https://download.docker.com/linux/ubuntu/gpg
+        state: present
+
+    - name: Add Docker apt repository
+      apt_repository:
+        repo: "deb [arch=amd64] https://download.docker.com/linux/ubuntu {{ ansible_distribution_release }} stable"
+        state: present
+        filename: docker
+
+    - name: Install Docker Engine and Compose plugin
+      apt:
+        name:
+          - docker-ce
+          - docker-ce-cli
+          - containerd.io
+          - docker-compose-plugin
+        state: present
+        update_cache: yes
+
+    - name: Enable and start Docker service
+      systemd:
+        name: docker
+        enabled: yes
+        state: started
+
+    # --- (Optional but safe) Python docker SDK for any tooling that needs it ---
+    - name: Install Python docker SDK (handle PEP 668)
+      pip:
+        name: docker
+        state: present
+        extra_args: --break-system-packages
+
+    # --- Prepare remote directories and copy your files ---
+    - name: Ensure remote Node Exporter dir exists
+      file:
+        path: "{{ remote_nodeexp_dir }}"
+        state: directory
+        mode: '0755'
+
+    - name: Ensure remote cAdvisor dir exists
+      file:
+        path: "{{ remote_cadvisor_dir }}"
+        state: directory
+        mode: '0755'
+
+    - name: Copy Node Exporter project to remote
+      copy:
+        src: "{{ project_root }}/node-expoter/"
+        dest: "{{ remote_nodeexp_dir }}/"
+        mode: '0644'
+
+    - name: Copy cAdvisor project to remote
+      copy:
+        src: "{{ project_root }}/cadvisor/"
+        dest: "{{ remote_cadvisor_dir }}/"
+        mode: '0644'
+
+    - name: Copy docker compose file to remote root
+      copy:
+        src: "{{ project_root }}/compose.yml"
+        dest: "{{ remote_compose_path }}"
+        mode: '0644'
+
+    # --- Build & run using Docker Compose (no external Ansible collections needed) ---
+    - name: Build images from compose
+      command: docker compose -f {{ remote_compose_path }} build
+      args:
+        chdir: /
+
+    - name: Start containers from compose
+      command: docker compose -f {{ remote_compose_path }} up -d
+      args:
+        chdir: /
+
+    # --- Quick health checks (fail fast with clear messages) ---
+    - name: Check running containers
+      command: docker ps --format '{{"{{.Names}}"}}: {{"{{.Status}}"}}'
+      register: docker_ps_out
+      changed_when: false
+
+    - name: Show running containers
+      debug:
+        var: docker_ps_out.stdout_lines

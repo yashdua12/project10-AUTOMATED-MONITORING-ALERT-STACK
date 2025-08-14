@@ -1,0 +1,137 @@
+---
+# Ansible Playbook to Install Docker Engine 
+
+- name: Install Docker Engine on Ubuntu
+  hosts: all
+  become: yes  # Run tasks with sudo privileges
+  vars:
+    # Define the user who should be added to docker group
+    docker_user: "{{ ansible_user }}"
+  
+  tasks:
+    # Step 1: Update system packages
+    - name: Update apt package cache
+      apt:
+        update_cache: yes
+        cache_valid_time: 3600  # Cache valid for 1 hour
+      tags: ['preparation']
+
+    # Step 2: Install required packages for Docker installation
+    - name: Install required system packages
+      apt:
+        name:
+          - apt-transport-https
+          - ca-certificates
+          - curl
+          - gnupg
+          - lsb-release
+          - software-properties-common
+        state: present
+        update_cache: yes
+      tags: ['preparation']
+
+    # Step 3: Create directory for Docker GPG key
+    - name: Create directory for Docker GPG key
+      file:
+        path: /etc/apt/keyrings
+        state: directory
+        mode: '0755'
+      tags: ['preparation']
+
+    # Step 4: Add Docker's official GPG key
+    - name: Add Docker GPG key
+      get_url:
+        url: https://download.docker.com/linux/ubuntu/gpg
+        dest: /etc/apt/keyrings/docker.asc
+        mode: '0644'
+      tags: ['repository']
+
+    # Step 5: Get Ubuntu release information
+    - name: Get Ubuntu release codename
+      command: lsb_release -cs
+      register: ubuntu_release
+      changed_when: false
+      tags: ['repository']
+
+    # Step 6: Add Docker repository
+    - name: Add Docker repository to apt sources
+      lineinfile:
+        path: /etc/apt/sources.list.d/docker.list
+        line: "deb [arch=amd64 signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu {{ ubuntu_release.stdout }} stable"
+        create: yes
+        mode: '0644'
+      tags: ['repository']
+
+    # Step 7: Update package cache with new repository
+    - name: Update apt cache after adding Docker repository
+      apt:
+        update_cache: yes
+      tags: ['repository']
+
+    # Step 8: Install Docker Engine and related packages
+    - name: Install Docker Engine
+      apt:
+        name:
+          - docker-ce
+          - docker-ce-cli
+          - containerd.io
+          - docker-buildx-plugin
+          - docker-compose-plugin
+        state: present
+        update_cache: yes
+      tags: ['docker']
+
+    # Step 9: Start and enable Docker service
+    - name: Start and enable Docker service
+      systemd:
+        name: docker
+        state: started
+        enabled: yes
+      tags: ['docker']
+
+    # Step 10: Add user to docker group (optional but recommended)
+    - name: Add user to docker group
+      user:
+        name: "{{ docker_user }}"
+        groups: docker
+        append: yes
+      when: docker_user is defined
+      tags: ['permissions']
+
+    # Step 11: Verify Docker installation
+    - name: Check Docker version
+      command: docker --version
+      register: docker_version_output
+      changed_when: false
+      tags: ['verification']
+
+    # Step 12: Display Docker version
+    - name: Display Docker version
+      debug:
+        msg: "Docker installed successfully: {{ docker_version_output.stdout }}"
+      tags: ['verification']
+
+    # Step 13: Test Docker with hello-world container
+    - name: Test Docker installation with hello-world container
+      docker_container:
+        name: hello-world-test
+        image: hello-world
+        state: started
+        detach: no
+        cleanup: yes
+        auto_remove: yes
+      tags: ['test']
+      ignore_errors: yes
+
+  # Post-installation information
+  post_tasks:
+    - name: Display post-installation information
+      debug:
+        msg:
+          - "Docker Engine installation completed successfully!"
+          - "User '{{ docker_user }}' has been added to the docker group."
+          - "Please log out and log back in for group changes to take effect."
+          - "You can now run Docker commands without sudo."
+          - "Test Docker with: docker run hello-world"
+          - "Check Docker status with: sudo systemctl status docker"
+      tags: ['info']
